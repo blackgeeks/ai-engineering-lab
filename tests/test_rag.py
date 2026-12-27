@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from rag.__main__ import load
+from rag.__main__ import load, main
 from rag.chunker import Chunk, chunk_markdown
-from rag.evaluate import evaluate
+from rag.evaluate import ablation, evaluate
 from rag.prompt import build_prompt
 from rag.retriever import HybridRetriever
 
@@ -38,3 +38,48 @@ def test_prompt_cites_sources():
 
 def test_retrieval_quality_does_not_regress():
     assert evaluate(load(DOCS))["hit_rate@3"] >= 0.8
+
+
+def test_bm25_and_tfidf_can_disagree():
+    # BM25 rewards repeating the term; cosine rewards a chunk made of nothing but the query.
+    retriever = HybridRetriever([
+        Chunk("a.md", "", "refund"),
+        Chunk("b.md", "", "refund refund refund refund refund voucher"),
+        Chunk("c.md", "", "shipping"),
+    ])
+    assert [c.source for c, _ in retriever.search("refund", mode="bm25")] == ["b.md", "a.md"]
+    assert [c.source for c, _ in retriever.search("refund", mode="tfidf")] == ["a.md", "b.md"]
+
+
+def test_single_modes_respect_top_k_and_skip_non_matches():
+    retriever = HybridRetriever([Chunk("a.md", str(i), "payment") for i in range(5)])
+    for mode in ("bm25", "tfidf"):
+        assert len(retriever.search("payment", top_k=2, mode=mode)) == 2
+        assert retriever.search("volcano", mode=mode) == []
+
+
+def test_unknown_mode_is_rejected():
+    with pytest.raises(ValueError):
+        load(DOCS).search("refunds", mode="bm52")
+
+
+def test_ablation_reports_each_mode_from_its_own_results():
+    # Stopword headings label the chunks without adding any searchable terms.
+    retriever = HybridRetriever([
+        Chunk("a.md", "a", "refund"),
+        Chunk("b.md", "the", "refund refund refund refund refund voucher"),
+        Chunk("c.md", "of", "shipping"),
+    ])
+    table = ablation(retriever, cases=[("refund", "a")]).splitlines()
+    assert table[0] == "| mode | hit_rate@1 | hit_rate@3 | mrr@3 |"
+    assert "| bm25 | 0.00 | 1.00 | 0.50 |" in table
+    assert "| tfidf | 1.00 | 1.00 | 1.00 |" in table
+
+
+def test_cli_mode_and_ablation(capsys):
+    main(["--mode", "bm25", "How long do refunds take?"])
+    assert "[1] (payments.md, Refund timing)" in capsys.readouterr().out
+    main(["--ablation"])
+    assert "| hybrid |" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["--ablation", "stray question"])

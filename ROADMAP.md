@@ -3,7 +3,6 @@
 One item at a time, each with tests. Finished items move to Done.
 
 ## Next
-- [ ] rag: BM25-only and TF-IDF-only modes, plus an ablation table comparing them with hybrid
 - [ ] rag: a larger sample corpus (3+ documents) and 20+ evaluation questions, including ones with no answer
 - [ ] rag: pluggable embedding backend with an offline fake for tests
 - [ ] rag: FastAPI endpoint for search and prompt building
@@ -19,3 +18,4 @@ One item at a time, each with tests. Finished items move to Done.
 
 ## Done
 - [x] rag: chunking, hybrid retrieval, grounded prompt, evaluation
+- [x] rag: BM25-only and TF-IDF-only modes, plus an ablation table comparing them with hybrid

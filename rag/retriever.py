@@ -1,11 +1,15 @@
-"""Hybrid retrieval: BM25 and TF-IDF cosine rankings merged with reciprocal rank fusion."""
+"""Retrieval with BM25, TF-IDF cosine, or both merged with reciprocal rank fusion."""
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 
 from .chunker import Chunk
 
 STOPWORDS = set("a an and are as at be by do does for from how i in is it my of on or the to was what when which with".split())
+
+
+MODES = ("bm25", "tfidf", "hybrid")
 
 
 def tokenize(text: str) -> list[str]:
@@ -44,12 +48,21 @@ class HybridRetriever:
         dot = sum(n * self.counts[i][t] * self._idf(t) ** 2 for t, n in query.items())
         return dot / (query_norm * self.norms[i])
 
-    def search(self, query: str, top_k: int = 3) -> list[tuple[Chunk, float]]:
+    def _rank(self, scorer: Callable[[list[str], int], float], terms: list[str]) -> list[tuple[float, int]]:
+        """(score, chunk index) for every chunk that matches, best first; ties keep document order."""
+        scores = ((scorer(terms, i), i) for i in range(len(self.chunks)))
+        return sorted((s for s in scores if s[0] > 0), key=lambda s: (-s[0], s[1]))
+
+    def search(self, query: str, top_k: int = 3, mode: str = "hybrid") -> list[tuple[Chunk, float]]:
+        """Return up to top_k (chunk, score) pairs. Score scales differ between modes."""
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}, not {mode!r}")
         terms = tokenize(query)
+        if mode != "hybrid":
+            scorer = self._bm25 if mode == "bm25" else self._cosine
+            return [(self.chunks[i], score) for score, i in self._rank(scorer, terms)[:top_k]]
         fused: Counter = Counter()
         for scorer in (self._bm25, self._cosine):
-            scores = [(scorer(terms, i), i) for i in range(len(self.chunks))]
-            ranked = sorted((s for s in scores if s[0] > 0), key=lambda s: (-s[0], s[1]))
-            for rank, (_, i) in enumerate(ranked, start=1):
+            for rank, (_, i) in enumerate(self._rank(scorer, terms), start=1):
                 fused[i] += 1 / (self.rrf_k + rank)
         return [(self.chunks[i], score) for i, score in fused.most_common(top_k)]
