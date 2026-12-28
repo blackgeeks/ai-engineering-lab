@@ -10,15 +10,21 @@ Small, tested Python projects in retrieval (RAG), AI agents and MCP. The core al
 
 ## Retrieval ablation
 
-Output of `python -m rag --ablation` on the sample corpus:
+Output of `python -m rag --ablation` on the sample corpus (4 documents, 23 answerable questions and 6 with no answer):
 
-| mode | hit_rate@1 | hit_rate@3 | mrr@3 |
-|---|---|---|---|
-| bm25 | 1.00 | 1.00 | 1.00 |
-| tfidf | 1.00 | 1.00 | 1.00 |
-| hybrid | 1.00 | 1.00 | 1.00 |
+| mode | hit_rate@1 | hit_rate@3 | mrr@3 | no_answer_rejected |
+|---|---|---|---|---|
+| bm25 | 0.70 | 0.78 | 0.74 | 0.33 |
+| tfidf | 0.65 | 0.78 | 0.72 | 0.33 |
+| hybrid | 0.70 | 0.78 | 0.74 | 0.33 |
 
-All three tie because the corpus is tiny (one document, five questions), so this does not show that hybrid is better. A larger corpus with harder questions is on the roadmap.
+`no_answer_rejected` is the share of unanswerable questions for which retrieval returns nothing.
+
+What this shows:
+
+- Hybrid is no better than BM25 here. Both rankers match on the same words, so fusing them adds little.
+- Keyword matching misses paraphrases: "My mug arrived cracked" does not find the section about broken items.
+- Most unanswerable questions still retrieve something, because any shared word counts as a match.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
 

@@ -4,7 +4,7 @@ import pytest
 
 from rag.__main__ import load, main
 from rag.chunker import Chunk, chunk_markdown
-from rag.evaluate import ablation, evaluate
+from rag.evaluate import CASES, ablation, evaluate
 from rag.prompt import build_prompt
 from rag.retriever import HybridRetriever
 
@@ -37,7 +37,9 @@ def test_prompt_cites_sources():
 
 
 def test_retrieval_quality_does_not_regress():
-    assert evaluate(load(DOCS))["hit_rate@3"] >= 0.8
+    retriever = load(DOCS)
+    assert evaluate(retriever, cases=CASES[:5])["hit_rate@3"] == 1.0  # direct questions
+    assert evaluate(retriever)["hit_rate@3"] >= 0.75  # floor for the full set, paraphrases included
 
 
 def test_bm25_and_tfidf_can_disagree():
@@ -83,3 +85,24 @@ def test_cli_mode_and_ablation(capsys):
     assert "| hybrid |" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main(["--ablation", "stray question"])
+
+
+def test_corpus_and_cases_are_large_enough_and_consistent():
+    chunks = load(DOCS).chunks
+    headings = [c.heading for c in chunks]
+    assert len({c.source for c in chunks}) >= 3
+    assert len(set(headings)) == len(headings)  # cases identify sections by heading
+    assert len(CASES) >= 20
+    assert any(expected is None for _, expected in CASES)
+    assert {expected for _, expected in CASES if expected} <= set(headings)
+
+
+def test_unanswerable_cases_are_scored_separately():
+    retriever = HybridRetriever([Chunk("a.md", "a", "refund")])
+    cases = [("refund", "a"), ("volcano", None), ("refund please", None)]
+    assert evaluate(retriever, cases) == {"hit_rate@3": 1.0, "mrr": 1.0, "no_answer_rejected": 0.5}
+
+
+def test_cases_without_any_answerable_question_are_rejected():
+    with pytest.raises(ValueError):
+        evaluate(load(DOCS), cases=[("volcano", None)])
