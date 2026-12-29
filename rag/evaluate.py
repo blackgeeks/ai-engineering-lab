@@ -1,5 +1,7 @@
 """Measure retrieval quality: hit rate at k and mean reciprocal rank."""
+from .chunker import Chunk
 from .retriever import MODES, HybridRetriever
+from .tokenizer import TOKENIZERS
 
 # (question, heading of the section that answers it, or None if the corpus has no answer)
 CASES: list[tuple[str, str | None]] = [
@@ -55,10 +57,10 @@ def evaluate(retriever: HybridRetriever, cases=CASES, k: int = 3, mode: str = "h
     return metrics
 
 
-def ablation(retriever: HybridRetriever, cases=CASES, ks: tuple[int, ...] = (1, 3)) -> str:
-    """Markdown table comparing every retrieval mode on the same questions."""
-    rows = []
-    for mode in MODES:
+def _table(label: str, runs: list[tuple[str, HybridRetriever, str]], cases, ks: tuple[int, ...]) -> str:
+    """Markdown table with one row per (name, retriever, mode) run."""
+    rows: list[str] = []
+    for name, retriever, mode in runs:
         metrics: dict[str, float] = {}
         for k in ks:
             result = evaluate(retriever, cases, k, mode)
@@ -68,6 +70,17 @@ def ablation(retriever: HybridRetriever, cases=CASES, ks: tuple[int, ...] = (1, 
         if "no_answer_rejected" in deepest:
             metrics["no_answer_rejected"] = deepest["no_answer_rejected"]
         if not rows:
-            rows = [f"| mode | {' | '.join(metrics)} |", "|---" * (len(metrics) + 1) + "|"]
-        rows.append(f"| {mode} | {' | '.join(f'{v:.2f}' for v in metrics.values())} |")
+            rows = [f"| {label} | {' | '.join(metrics)} |", "|---" * (len(metrics) + 1) + "|"]
+        rows.append(f"| {name} | {' | '.join(f'{v:.2f}' for v in metrics.values())} |")
     return "\n".join(rows)
+
+
+def ablation(retriever: HybridRetriever, cases=CASES, ks: tuple[int, ...] = (1, 3)) -> str:
+    """Compare every retrieval mode on the same questions."""
+    return _table("mode", [(mode, retriever, mode) for mode in MODES], cases, ks)
+
+
+def tokenizer_ablation(chunks: list[Chunk], cases=CASES, ks: tuple[int, ...] = (1, 3), mode: str = "hybrid") -> str:
+    """Compare every tokenizer variant, using one retrieval mode."""
+    runs = [(name, HybridRetriever(chunks, tokenizer=t), mode) for name, t in TOKENIZERS.items()]
+    return _table("tokens", runs, cases, ks)

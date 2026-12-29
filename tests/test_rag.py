@@ -7,6 +7,7 @@ from rag.chunker import Chunk, chunk_markdown
 from rag.evaluate import CASES, ablation, evaluate
 from rag.prompt import build_prompt
 from rag.retriever import HybridRetriever
+from rag.tokenizer import TOKENIZERS, make_tokenizer, stem
 
 DOCS = Path(__file__).parents[1] / "rag" / "docs"
 
@@ -106,3 +107,40 @@ def test_unanswerable_cases_are_scored_separately():
 def test_cases_without_any_answerable_question_are_rejected():
     with pytest.raises(ValueError):
         evaluate(load(DOCS), cases=[("volcano", None)])
+
+
+@pytest.mark.parametrize("words", [
+    ("refund", "refunds", "refunded", "refunding"),
+    ("charge", "charges", "charged", "charging"),
+    ("ship", "ships", "shipped", "shipping"),
+    ("policy", "policies"),
+    ("address", "addresses"),
+    ("add", "added", "adding"),
+])
+def test_stemmer_joins_word_forms(words):
+    assert len({stem(w) for w in words}) == 1
+
+
+def test_stemmer_leaves_short_and_non_plural_words_alone():
+    for word in ("is", "bus", "status", "address", "need", "speed", "string", "2024"):
+        assert stem(word) == word
+
+
+def test_stemming_finds_a_different_word_form():
+    chunks = [Chunk("a.md", "", "Damaged items: we replace a cracked product"), Chunk("b.md", "", "delivery")]
+    assert HybridRetriever(chunks).search("cracks") == []
+    stemmed = HybridRetriever(chunks, tokenizer=make_tokenizer(stemming=True))
+    assert stemmed.search("cracks")[0][0].source == "a.md"
+
+
+def test_full_stopword_list_ignores_filler_words():
+    chunks = [Chunk("a.md", "", "you can have this")]
+    assert HybridRetriever(chunks).search("can you have this")
+    assert HybridRetriever(chunks, tokenizer=make_tokenizer(full_stopwords=True)).search("can you have this") == []
+
+
+def test_cli_tokens_option_and_tokenizer_table(capsys):
+    main(["--tokens", "stemming", "--ablation"])
+    out = capsys.readouterr().out
+    assert "| tokens |" in out
+    assert all(f"| {name} |" in out for name in TOKENIZERS)

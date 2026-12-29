@@ -1,27 +1,22 @@
 """Retrieval with BM25, TF-IDF cosine, or both merged with reciprocal rank fusion."""
 import math
-import re
 from collections import Counter
 from collections.abc import Callable
 
 from .chunker import Chunk
-
-STOPWORDS = set("a an and are as at be by do does for from how i in is it my of on or the to was what when which with".split())
-
+from .tokenizer import TOKENIZERS
 
 MODES = ("bm25", "tfidf", "hybrid")
 
 
-def tokenize(text: str) -> list[str]:
-    return [t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in STOPWORDS]
-
-
 class HybridRetriever:
-    def __init__(self, chunks: list[Chunk], k1: float = 1.5, b: float = 0.75, rrf_k: int = 60):
+    def __init__(self, chunks: list[Chunk], k1: float = 1.5, b: float = 0.75, rrf_k: int = 60,
+                 tokenizer: Callable[[str], list[str]] = TOKENIZERS["basic"]):
         if not chunks:
             raise ValueError("at least one chunk is required")
         self.chunks, self.k1, self.b, self.rrf_k = chunks, k1, b, rrf_k
-        self.counts = [Counter(tokenize(f"{c.heading} {c.text}")) for c in chunks]
+        self.tokenizer = tokenizer
+        self.counts = [Counter(tokenizer(f"{c.heading} {c.text}")) for c in chunks]
         self.lengths = [sum(c.values()) for c in self.counts]
         self.avg_length = sum(self.lengths) / len(chunks) or 1.0
         self.df = Counter(term for counts in self.counts for term in counts)
@@ -57,7 +52,7 @@ class HybridRetriever:
         """Return up to top_k (chunk, score) pairs. Score scales differ between modes."""
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, not {mode!r}")
-        terms = tokenize(query)
+        terms = self.tokenizer(query)
         if mode != "hybrid":
             scorer = self._bm25 if mode == "bm25" else self._cosine
             return [(self.chunks[i], score) for score, i in self._rank(scorer, terms)[:top_k]]
