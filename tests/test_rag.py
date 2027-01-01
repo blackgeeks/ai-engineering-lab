@@ -4,7 +4,7 @@ import pytest
 
 from rag.__main__ import load, main
 from rag.chunker import Chunk, chunk_markdown
-from rag.evaluate import CASES, ablation, evaluate
+from rag.evaluate import CASES, HELD_OUT_CASES, ablation, evaluate, threshold_ablation
 from rag.prompt import build_prompt
 from rag.retriever import HybridRetriever
 from rag.tokenizer import TOKENIZERS, make_tokenizer, stem
@@ -144,3 +144,57 @@ def test_cli_tokens_option_and_tokenizer_table(capsys):
     out = capsys.readouterr().out
     assert "| tokens |" in out
     assert all(f"| {name} |" in out for name in TOKENIZERS)
+
+
+@pytest.mark.parametrize("mode", ["bm25", "tfidf", "hybrid"])
+def test_min_coverage_drops_chunks_that_match_only_a_minor_part(mode):
+    retriever = HybridRetriever([Chunk("a.md", "", "laptop stand"), Chunk("b.md", "", "warranty period rules")])
+    query = "warranty period for laptop"
+    assert [c.source for c, _ in retriever.search(query, mode=mode)] == ["b.md", "a.md"]
+    assert [c.source for c, _ in retriever.search(query, mode=mode, min_coverage=0.5)] == ["b.md"]
+    assert retriever.search(query, mode=mode, min_coverage=0.9) == []
+
+
+def test_unknown_words_lower_coverage():
+    retriever = HybridRetriever([Chunk("a.md", "", "pay by card"), Chunk("b.md", "", "delivery")])
+    assert retriever.search("pay", min_coverage=1.0)
+    assert retriever.search("pay cryptocurrency", min_coverage=0.5) == []
+
+
+def test_repeating_a_word_does_not_change_coverage():
+    retriever = HybridRetriever([Chunk("a.md", "", "refund"), Chunk("b.md", "", "voucher")])
+    assert retriever.search("refund refund refund voucher", min_coverage=0.5)[1:]
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.5])
+def test_out_of_range_coverage_is_rejected(value):
+    with pytest.raises(ValueError):
+        load(DOCS).search("refunds", min_coverage=value)
+
+
+def test_threshold_improves_rejection_on_held_out_questions():
+    retriever = load(DOCS)
+    off = evaluate(retriever, HELD_OUT_CASES)
+    on = evaluate(retriever, HELD_OUT_CASES, min_coverage=0.2)
+    assert on["no_answer_rejected"] > off["no_answer_rejected"]
+    assert on["hit_rate@3"] == off["hit_rate@3"]
+
+
+def test_held_out_questions_are_separate_and_name_real_sections():
+    assert not {q for q, _ in HELD_OUT_CASES} & {q for q, _ in CASES}
+    assert {e for _, e in HELD_OUT_CASES if e} <= {c.heading for c in load(DOCS).chunks}
+
+
+def test_threshold_table_reports_both_question_sets():
+    retriever = HybridRetriever([Chunk("a.md", "a", "warranty rules"), Chunk("b.md", "b", "laptop")])
+    cases = [("warranty", "a"), ("laptop warranty period length", None)]
+    table = threshold_ablation(retriever, cases, [("laptop", "b"), ("volcano", None)], thresholds=(0.0, 0.9))
+    assert table.splitlines()[2:] == ["| 0.00 | 1.00 | 0.00 | 1.00 | 1.00 |", "| 0.90 | 1.00 | 1.00 | 1.00 | 1.00 |"]
+
+
+def test_cli_min_coverage(capsys):
+    main(["--min-coverage", "0.9", "Do you have a physical store in Berlin?"])
+    assert "(no matching context)" in capsys.readouterr().out
+    for argv in (["--min-coverage", "2", "x"], ["--ablation", "--min-coverage", "0.2"]):
+        with pytest.raises(SystemExit):
+            main(argv)

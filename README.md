@@ -46,6 +46,25 @@ What this shows:
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
 
+## Coverage threshold
+
+A chunk can be required to hold a minimum share of the question before it is returned. The share is weighted by IDF, so a word the corpus has never seen (such as "cryptocurrency") counts heavily against a match. Third table from the same command, hybrid retrieval with the basic tokenizer. The held-out columns use 12 extra questions (6 with no answer) that were written before the first threshold sweep.
+
+| min_coverage | hit_rate@3 | no_answer_rejected | held_out_hit_rate@3 | held_out_rejected |
+|---|---|---|---|---|
+| 0.00 (default) | 0.78 | 0.33 | 1.00 | 0.00 |
+| 0.15 | 0.74 | 0.67 | 1.00 | 0.33 |
+| 0.20 | 0.74 | 0.67 | 1.00 | 0.67 |
+| 0.25 | 0.57 | 0.67 | 1.00 | 1.00 |
+| 0.30 | 0.52 | 1.00 | 0.83 | 1.00 |
+
+What this shows:
+
+- `--min-coverage 0.2` rejects twice as many unanswerable questions in the main set and costs one answerable question. 0.15 ties with it there; 0.2 does better on the held-out questions.
+- Going higher loses answers quickly. 0.25 looks perfect on the held-out questions but drops many answers in the main set, so the small held-out set is not enough to choose a value.
+- No threshold rejects everything without losing answers, so it is off by default and the prompt still tells the model to say when it does not know.
+- Stemming does not become the default: with it, a 0.2 threshold lowers hit_rate@3 from 0.83 to 0.65.
+
 ## Run
 
 ```bash
@@ -56,7 +75,8 @@ python -m rag "How long do refunds take?"   # prints the grounded prompt
 python -m rag --mode bm25 "..."             # or tfidf, hybrid
 python -m rag --eval                        # hit rate and MRR (also takes --mode)
 python -m rag --tokens stemming "..."       # or basic (default), stopwords, both
-python -m rag --ablation                    # compare methods and tokenizers
+python -m rag --min-coverage 0.2 "..."      # return nothing for weak matches
+python -m rag --ablation                    # compare methods, tokenizers and thresholds
 pytest -q
 ```
 

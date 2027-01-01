@@ -37,11 +37,31 @@ CASES: list[tuple[str, str | None]] = [
 ]
 
 
-def evaluate(retriever: HybridRetriever, cases=CASES, k: int = 3, mode: str = "hybrid") -> dict[str, float]:
+# Kept apart from CASES: written before the first threshold sweep, as a check on unseen questions.
+HELD_OUT_CASES: list[tuple[str, str | None]] = [
+    ("When will my money be returned after a refund is approved?", "Refund timing"),
+    ("How fast is express delivery?", "Delivery options"),
+    ("How long is the password reset email valid?", "Password reset"),
+    ("Do discount codes work on sale items?", "Discount codes"),
+    ("How can I get a copy of my data?", "Data export"),
+    ("Can I change the delivery address after ordering?", "Changing the address"),
+    ("Do you sell gift wrapping?", None),
+    ("Can I pay in monthly instalments?", None),
+    ("Is there a mobile app for Android?", None),
+    ("What is your phone number?", None),
+    ("Do you offer a discount for charities?", None),
+    ("Can I rent equipment instead of buying it?", None),
+]
+
+THRESHOLDS = (0.0, 0.15, 0.2, 0.25, 0.3)
+
+
+def evaluate(retriever: HybridRetriever, cases=CASES, k: int = 3, mode: str = "hybrid",
+             min_coverage: float = 0.0) -> dict[str, float]:
     """Hit rate and MRR over answerable cases, plus the share of unanswerable ones that return nothing."""
     ranks, rejected = [], []
     for question, expected in cases:
-        headings = [chunk.heading for chunk, _ in retriever.search(question, k, mode)]
+        headings = [chunk.heading for chunk, _ in retriever.search(question, k, mode, min_coverage)]
         if expected is None:
             rejected.append(not headings)
         else:
@@ -84,3 +104,17 @@ def tokenizer_ablation(chunks: list[Chunk], cases=CASES, ks: tuple[int, ...] = (
     """Compare every tokenizer variant, using one retrieval mode."""
     runs = [(name, HybridRetriever(chunks, tokenizer=t), mode) for name, t in TOKENIZERS.items()]
     return _table("tokens", runs, cases, ks)
+
+
+def threshold_ablation(retriever: HybridRetriever, cases=CASES, held_out=HELD_OUT_CASES,
+                       thresholds: tuple[float, ...] = THRESHOLDS, mode: str = "hybrid") -> str:
+    """Compare coverage thresholds on the tuning questions and on the held-out ones."""
+    rows = ["| min_coverage | hit_rate@3 | no_answer_rejected | held_out_hit_rate@3 | held_out_rejected |",
+            "|---|---|---|---|---|"]
+    for threshold in thresholds:
+        values: list[float] = []
+        for group in (cases, held_out):
+            result = evaluate(retriever, group, 3, mode, threshold)
+            values += [result["hit_rate@3"], result["no_answer_rejected"]]
+        rows.append(f"| {threshold:.2f} | {' | '.join(f'{v:.2f}' for v in values)} |")
+    return "\n".join(rows)
