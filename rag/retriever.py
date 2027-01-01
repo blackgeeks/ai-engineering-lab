@@ -1,17 +1,20 @@
-"""Retrieval with BM25, TF-IDF cosine, or both merged with reciprocal rank fusion."""
+"""Retrieval with BM25, TF-IDF cosine or embeddings, merged with reciprocal rank fusion."""
 import math
 from collections import Counter
 from collections.abc import Callable
 
 from .chunker import Chunk
+from .embeddings import Embedder, unit
 from .tokenizer import TOKENIZERS
 
-MODES = ("bm25", "tfidf", "hybrid")
+MODES = ("bm25", "tfidf", "hybrid")  # need no embedder
+ALL_MODES = (*MODES, "dense")
 
 
 class HybridRetriever:
     def __init__(self, chunks: list[Chunk], k1: float = 1.5, b: float = 0.75, rrf_k: int = 60,
-                 tokenizer: Callable[[str], list[str]] = TOKENIZERS["basic"]):
+                 tokenizer: Callable[[str], list[str]] = TOKENIZERS["basic"],
+                 embedder: Embedder | None = None):
         if not chunks:
             raise ValueError("at least one chunk is required")
         self.chunks, self.k1, self.b, self.rrf_k = chunks, k1, b, rrf_k
@@ -21,6 +24,21 @@ class HybridRetriever:
         self.avg_length = sum(self.lengths) / len(chunks) or 1.0
         self.df = Counter(term for counts in self.counts for term in counts)
         self.norms = [math.sqrt(sum((n * self._idf(t)) ** 2 for t, n in c.items())) for c in self.counts]
+        self.embedder = embedder
+        self.vectors = self._embed([f"{c.heading} {c.text}" for c in chunks]) if embedder else []
+
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        """Unit vectors from the embedder, checked so that a faulty backend fails loudly."""
+        vectors = self.embedder.embed(texts)
+        if len(vectors) != len(texts):
+            raise ValueError(f"embedder returned {len(vectors)} vectors for {len(texts)} texts")
+        return [unit(v) for v in vectors]
+
+    def _dense(self, query: str) -> Callable[[list[str], int], float]:
+        """Scorer for one question, so the question is embedded only once."""
+        vector = self._embed([query])[0]
+        # strict=True rejects a question vector whose size differs from the chunk vectors
+        return lambda _, i: sum(a * b for a, b in zip(vector, self.vectors[i], strict=True))
 
     def _idf(self, term: str) -> float:
         n, df = len(self.chunks), self.df[term]
@@ -63,20 +81,28 @@ class HybridRetriever:
                min_coverage: float = 0.0) -> list[tuple[Chunk, float]]:
         """Return up to top_k (chunk, score) pairs. Score scales differ between modes.
 
+        "dense" ranks by embedding similarity and needs an embedder. "hybrid" fuses BM25 and
+        TF-IDF, plus the embedding ranking when there is an embedder.
+
         min_coverage drops chunks that hold too little of the question (see _coverage), so the
         result can be empty. The default of 0 keeps every chunk that shares a term.
         """
-        if mode not in MODES:
-            raise ValueError(f"mode must be one of {MODES}, not {mode!r}")
+        if mode not in ALL_MODES:
+            raise ValueError(f"mode must be one of {ALL_MODES}, not {mode!r}")
+        if mode == "dense" and not self.embedder:
+            raise ValueError("dense mode needs an embedder")
         if not 0 <= min_coverage <= 1:
             raise ValueError(f"min_coverage must be between 0 and 1, not {min_coverage}")
         terms = self.tokenizer(query)
         candidates = [i for i in range(len(self.chunks)) if self._coverage(terms, i) >= min_coverage]
+        scorers = {"bm25": self._bm25, "tfidf": self._cosine}
+        if self.embedder and mode in ("dense", "hybrid"):
+            scorers["dense"] = self._dense(query)
         if mode != "hybrid":
-            scorer = self._bm25 if mode == "bm25" else self._cosine
+            scorer = scorers[mode]
             return [(self.chunks[i], score) for score, i in self._rank(scorer, terms, candidates)[:top_k]]
         fused: Counter = Counter()
-        for scorer in (self._bm25, self._cosine):
+        for scorer in scorers.values():
             for rank, (_, i) in enumerate(self._rank(scorer, terms, candidates), start=1):
                 fused[i] += 1 / (self.rrf_k + rank)
         return [(self.chunks[i], score) for i, score in fused.most_common(top_k)]

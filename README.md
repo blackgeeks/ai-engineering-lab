@@ -6,7 +6,7 @@ Small, tested Python projects in retrieval (RAG), AI agents and MCP. The core al
 
 | Folder | What it does |
 |---|---|
-| `rag/` | Splits markdown into chunks, ranks them with BM25, TF-IDF or both merged by reciprocal rank fusion (the default), and builds a prompt with citations |
+| `rag/` | Splits markdown into chunks, ranks them with BM25, TF-IDF or both merged by reciprocal rank fusion (the default), optionally adds embedding ranking from a pluggable backend, and builds a prompt with citations |
 
 ## Retrieval ablation
 
@@ -65,6 +65,30 @@ What this shows:
 - No threshold rejects everything without losing answers, so it is off by default and the prompt still tells the model to say when it does not know.
 - Stemming does not become the default: with it, a 0.2 threshold lowers hit_rate@3 from 0.83 to 0.65.
 
+## Embedding backends
+
+An embedding backend is any object with `embed(texts) -> list of vectors`. Pass one to `HybridRetriever(chunks, embedder=...)` to get a `dense` mode and to add its ranking to `hybrid`:
+
+```python
+class MyEmbedder:
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        return my_model.encode(texts)  # your model or API client
+```
+
+The repository ships no real model. `TrigramEmbedder` is an offline stand-in that hashes character trigrams, so it matches spelling and not meaning. Fourth table from `python -m rag --ablation`:
+
+| rankers | hit_rate@1 | hit_rate@3 | mrr@3 | no_answer_rejected |
+|---|---|---|---|---|
+| keyword hybrid (default) | 0.70 | 0.78 | 0.74 | 0.33 |
+| dense only (trigram) | 0.70 | 0.83 | 0.76 | 0.00 |
+| hybrid + dense | 0.74 | 0.91 | 0.82 | 0.00 |
+
+What this shows:
+
+- Adding the trigram ranking finds more answers in the top 3, even without a model, because it tolerates different word forms. "My mug arrived cracked" now reaches the damaged goods section.
+- No unanswerable question is rejected any more: almost any two texts share some trigrams. A similarity cut-off would be needed before using this where "I don't know" matters.
+- `--min-coverage` still counts exact words, so it can drop a chunk that only the embedding found.
+
 ## Run
 
 ```bash
@@ -76,7 +100,8 @@ python -m rag --mode bm25 "..."             # or tfidf, hybrid
 python -m rag --eval                        # hit rate and MRR (also takes --mode)
 python -m rag --tokens stemming "..."       # or basic (default), stopwords, both
 python -m rag --min-coverage 0.2 "..."      # return nothing for weak matches
-python -m rag --ablation                    # compare methods, tokenizers and thresholds
+python -m rag --embedder trigram "..."      # add embedding ranking (also --mode dense)
+python -m rag --ablation                    # compare methods, tokenizers, thresholds and embeddings
 pytest -q
 ```
 

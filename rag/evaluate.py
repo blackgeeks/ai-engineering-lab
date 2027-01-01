@@ -1,5 +1,6 @@
 """Measure retrieval quality: hit rate at k and mean reciprocal rank."""
 from .chunker import Chunk
+from .embeddings import Embedder
 from .retriever import MODES, HybridRetriever
 from .tokenizer import TOKENIZERS
 
@@ -104,6 +105,15 @@ def tokenizer_ablation(chunks: list[Chunk], cases=CASES, ks: tuple[int, ...] = (
     """Compare every tokenizer variant, using one retrieval mode."""
     runs = [(name, HybridRetriever(chunks, tokenizer=t), mode) for name, t in TOKENIZERS.items()]
     return _table("tokens", runs, cases, ks)
+
+
+def embedding_ablation(chunks: list[Chunk], embedder: Embedder, cases=CASES, ks: tuple[int, ...] = (1, 3)) -> str:
+    """Compare keyword hybrid, embeddings alone, and the two fused."""
+    keyword = HybridRetriever(chunks)
+    embedded = HybridRetriever(chunks, embedder=embedder)
+    runs = [("keyword hybrid", keyword, "hybrid"), ("dense only", embedded, "dense"),
+            ("hybrid + dense", embedded, "hybrid")]
+    return _table("rankers", runs, cases, ks)
 
 
 def threshold_ablation(retriever: HybridRetriever, cases=CASES, held_out=HELD_OUT_CASES,
