@@ -6,7 +6,7 @@ Small, tested Python projects in retrieval (RAG), AI agents and MCP. The core al
 
 | Folder | What it does |
 |---|---|
-| `rag/` | Splits markdown into chunks, ranks them with BM25, TF-IDF or both merged by reciprocal rank fusion (the default), optionally adds embedding ranking from a pluggable backend, and builds a prompt with citations |
+| `rag/` | Splits markdown into chunks, ranks them with BM25, TF-IDF or both merged by reciprocal rank fusion (the default), optionally adds embedding ranking from a pluggable backend, builds a prompt with citations, and serves both over HTTP |
 
 ## Retrieval ablation
 
@@ -88,6 +88,22 @@ What this shows:
 - Adding the trigram ranking finds more answers in the top 3, even without a model, because it tolerates different word forms. "My mug arrived cracked" now reaches the damaged goods section.
 - No unanswerable question is rejected any more: almost any two texts share some trigrams. A similarity cut-off would be needed before using this where "I don't know" matters.
 - `--min-coverage` still counts exact words, so it can drop a chunk that only the embedding found.
+
+## HTTP API
+
+```bash
+uvicorn rag.api:create_app --factory    # http://127.0.0.1:8000, interactive docs at /docs
+curl -s localhost:8000/search -H 'content-type: application/json' \
+  -d '{"question": "How long do refunds take?", "top_k": 2}'
+```
+
+| endpoint | returns |
+|---|---|
+| `GET /health` | number of indexed chunks |
+| `POST /search` | ranked chunks with source, heading, text and score |
+| `POST /prompt` | the grounded prompt and its sources in citation order |
+
+Both `POST` endpoints take `question`, and optionally `top_k` (1 to 20), `mode` and `min_coverage`. Invalid or unknown fields get a 422 that says where and why, without echoing the input. The server has no authentication or rate limiting, so keep it on your own machine. The default server has no embedder; pass a retriever that has one to `create_app` to use `dense` mode.
 
 ## Run
 
