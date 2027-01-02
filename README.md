@@ -7,6 +7,7 @@ Small, tested Python projects in retrieval (RAG), AI agents and MCP. The core al
 | Folder | What it does |
 |---|---|
 | `rag/` | Splits markdown into chunks, ranks them with BM25, TF-IDF or both merged by reciprocal rank fusion (the default), optionally adds embedding ranking from a pluggable backend, builds a prompt with citations, and serves both over HTTP |
+| `agent/` | A tool registry for agents: builds each tool's JSON schema from Python type hints and checks a model's arguments before the function runs |
 
 ## Retrieval ablation
 
@@ -104,6 +105,37 @@ curl -s localhost:8000/search -H 'content-type: application/json' \
 | `POST /prompt` | the grounded prompt and its sources in citation order |
 
 Both `POST` endpoints take `question`, and optionally `top_k` (1 to 20), `mode` and `min_coverage`. Invalid or unknown fields get a 422 that says where and why, without echoing the input. The server has no authentication or rate limiting, so keep it on your own machine. The default server has no embedder; pass a retriever that has one to `create_app` to use `dense` mode.
+
+## Agent tools
+
+Register a typed function with a docstring. The registry turns its signature into the JSON schema a model needs, and checks the arguments the model sends back before anything runs.
+
+```python
+from typing import Literal
+
+from agent.registry import ToolError, ToolRegistry
+
+registry = ToolRegistry()
+
+
+@registry.register
+def convert(amount: float, unit: Literal["km", "miles"] = "km") -> float:
+    """Convert a distance to the other unit."""
+    return amount * 0.621371 if unit == "km" else amount / 0.621371
+
+
+registry.specs()                          # name, description and input_schema for each tool
+registry.call("convert", {"amount": 10})  # 6.21371
+try:
+    registry.call("convert", {"amount": "10", "unit": "feet"})
+except ToolError as error:
+    print(error)  # convert: invalid arguments: amount: expected number, got string; unit: must be one of ["km", "miles"]
+```
+
+- Supported hints: `str`, `int`, `float`, `bool`, `list`, `dict` with string keys, `Literal` and `X | None`. Anything else is rejected when the tool is registered, not when it is called.
+- Checks are strict: `"10"` is not a number and `true` is not an integer. `2.0` is accepted as the integer 2.
+- All problems are reported in one message, so a model can fix them in one retry.
+- Errors raised inside a tool are not caught yet.
 
 ## Run
 
